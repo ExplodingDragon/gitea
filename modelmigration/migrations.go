@@ -451,6 +451,13 @@ func prepareMigrationTasks() []*migration {
 		newMigration(372, "Add unique index for team name", v29.AddUniqueTeamNameIndex),
 		newMigration(373, "Add runner_name to action_task", v29.AddRunnerNameToActionTask),
 		newMigration(374, "Reset legacy Codespace instances and update schema", v29.ResetLegacyCodespaceInstancesAndUpdateSchema),
+		newMigration(375, "Change raw_concurrency of action_run and action_run_job to TEXT on MSSQL", v29.ChangeActionsRawConcurrencyToText),
+		newMigration(376, "Add hash_sha256 column to attachment", v29.AddHashSHA256ToAttachment),
+		newMigration(377, "Add workflow_ref to action_run", v29.AddWorkflowRefToActionRun),
+		newMigration(378, "Repair Debian and RPM signing keys rejected by Sequoia", v29.RepairPackageSigningKeys),
+		newMigration(379, "Add pull_merge_queue_entry table", v29.AddPullMergeQueueEntryTable),
+		newMigration(380, "Update OwnerID as zero for repository level runner tokens", v29.UpdateOwnerIDOfRepoLevelRunnerTokens),
+		newMigration(381, "Drop repo_archiver table", v29.DropRepoArchiverTable),
 	}
 	return preparedMigrations
 }

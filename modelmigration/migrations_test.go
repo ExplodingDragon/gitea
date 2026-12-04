@@ -32,19 +32,26 @@ func TestSelfMigrationTail(t *testing.T) {
 	defer test.MockVariableValue(&preparedMigrations, nil)()
 	migrations := prepareMigrationTasks()
 
-	assert.EqualValues(t, 375, calcDBVersion(migrations))
+	assert.EqualValues(t, 382, calcDBVersion(migrations))
 
 	pending := getPendingMigrations(372, migrations)
-	require.Len(t, pending, 3)
+	require.Len(t, pending, 10)
 	assert.EqualValues(t, 372, pending[0].idNumber)
 	assert.Equal(t, "Add unique index for team name", pending[0].description)
 	assert.EqualValues(t, 373, pending[1].idNumber)
 	assert.Equal(t, "Add runner_name to action_task", pending[1].description)
 
-	require.Len(t, getPendingMigrations(373, migrations), 2)
+	require.Len(t, getPendingMigrations(373, migrations), 9)
 	pending = getPendingMigrations(374, migrations)
-	require.Len(t, pending, 1)
+	require.Len(t, pending, 8)
 	assert.EqualValues(t, 374, pending[0].idNumber)
 	assert.Equal(t, "Reset legacy Codespace instances and update schema", pending[0].description)
-	assert.Empty(t, getPendingMigrations(375, migrations))
+	for version := int64(375); version < 382; version++ {
+		pending = getPendingMigrations(version, migrations)
+		require.Len(t, pending, int(382-version))
+		assert.Equal(t, version, pending[0].idNumber)
+	}
+	assert.Equal(t, "Change raw_concurrency of action_run and action_run_job to TEXT on MSSQL", getPendingMigrations(375, migrations)[0].description)
+	assert.Equal(t, "Drop repo_archiver table", getPendingMigrations(381, migrations)[0].description)
+	assert.Empty(t, getPendingMigrations(382, migrations))
 }
