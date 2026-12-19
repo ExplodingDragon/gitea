@@ -203,8 +203,7 @@ func handleSettingsPostUpdate(ctx *context.Context) {
 
 	newRepoName := form.RepoName
 	pathChanged := !strings.EqualFold(repo.LowerName, newRepoName)
-	// Check if repository name has been changed.
-	if !strings.EqualFold(repo.LowerName, newRepoName) {
+	if pathChanged {
 		ctx.Repo.GitRepo.MustClose()
 		ctx.Repo.GitRepo = nil
 

@@ -11,6 +11,7 @@ import (
 	"gitea.dev/models/db"
 	pages_content "gitea.dev/modules/pages"
 	"gitea.dev/modules/timeutil"
+	"gitea.dev/modules/util"
 
 	"xorm.io/builder"
 )
@@ -135,10 +136,10 @@ func (Instance) TableName() string { return "pages_instance" }
 // Domain stores a custom host and its Gitea TXT verification state.
 type Domain struct {
 	ID                     int64                  `xorm:"pk autoincr"`
-	RepoID                 int64                  `xorm:"NOT NULL INDEX(repo_state) INDEX(state_repo)"`
+	RepoID                 int64                  `xorm:"NOT NULL INDEX(repo_state)"`
 	Host                   string                 `xorm:"VARCHAR(253) NOT NULL UNIQUE"`
 	TXTToken               string                 `xorm:"VARCHAR(64) NOT NULL"`
-	State                  DomainState            `xorm:"VARCHAR(16) NOT NULL INDEX(repo_state) INDEX(state_repo)"`
+	State                  DomainState            `xorm:"VARCHAR(16) NOT NULL INDEX(repo_state) INDEX"`
 	TXTResult              TXTResult              `xorm:"VARCHAR(32) NOT NULL"`
 	TXTLastSuccessUnixNano timeutil.TimeStampNano `xorm:"NOT NULL DEFAULT 0"`
 	TXTLastCheckUnix       timeutil.TimeStamp     `xorm:"NOT NULL DEFAULT 0 INDEX(txt_last_check)"`
@@ -152,13 +153,13 @@ func (d *Domain) TXTName() string { return "_gitea-pages." + d.Host }
 
 // InstanceResult stores the latest accepted deployment result for one instance and repository.
 type InstanceResult struct {
-	InstanceID                   int64             `xorm:"pk INDEX(repo_instance)"`
-	RepoID                       int64             `xorm:"pk INDEX(repo_instance)"`
+	InstanceID                   int64             `xorm:"pk"`
+	RepoID                       int64             `xorm:"pk INDEX"`
 	AppliedPagesUpdatedUnixNano  int64             `xorm:"NOT NULL DEFAULT 0"`
 	AppliedRootUpdatedUnixNano   int64             `xorm:"NOT NULL DEFAULT 0"`
 	AppliedRequireGiteaTXTRecord bool              `xorm:"NOT NULL DEFAULT false"`
 	ConfigApplied                bool              `xorm:"NOT NULL DEFAULT false"`
-	ActualTarGzSHA256            string            `xorm:"VARCHAR(64) NOT NULL DEFAULT ''"`
+	ActualTarGzSHA256            string            `xorm:"'actual_tar_gz_sha256' VARCHAR(64) NOT NULL DEFAULT ''"`
 	DefaultPublished             bool              `xorm:"NOT NULL DEFAULT false"`
 	CustomPublished              bool              `xorm:"NOT NULL DEFAULT false"`
 	ErrorCode                    InstanceErrorCode `xorm:"VARCHAR(64) NOT NULL DEFAULT ''"`
@@ -194,9 +195,16 @@ func FindVersions(ctx context.Context, opts *FindVersionOptions) ([]*Version, in
 	return db.FindAndCount[Version](ctx, opts)
 }
 
-// GetVersionByID returns one Pages version.
-func GetVersionByID(ctx context.Context, id int64) (*Version, bool, error) {
-	return db.GetByID[Version](ctx, id)
+// GetVersionByRepoAndID looks up a retained version within its repository.
+func GetVersionByRepoAndID(ctx context.Context, repoID, versionID int64) (*Version, error) {
+	version, has, err := db.Get[Version](ctx, builder.Eq{"repo_id": repoID, "id": versionID})
+	if err != nil {
+		return nil, err
+	}
+	if !has {
+		return nil, util.ErrNotExist
+	}
+	return version, nil
 }
 
 // GetVersionByRepoIDAndDigest returns the immutable version for a digest.
@@ -219,7 +227,7 @@ func GetCurrentVersion(ctx context.Context, site *Site) (*Version, bool, error) 
 	if site == nil || site.CurrentVersionID == 0 {
 		return nil, false, nil
 	}
-	version, has, err := GetVersionByID(ctx, site.CurrentVersionID)
+	version, has, err := db.GetByID[Version](ctx, site.CurrentVersionID)
 	if err != nil || !has {
 		return version, has, err
 	}
@@ -241,19 +249,19 @@ func InsertVersion(ctx context.Context, version *Version) error {
 	return db.Insert(ctx, version)
 }
 
-// DeleteVersionByID removes one Pages version record.
-func DeleteVersionByID(ctx context.Context, id int64) error {
-	_, err := db.GetEngine(ctx).ID(id).Delete(new(Version))
-	return err
-}
-
-// DeleteVersionsByIDs removes a batch of Pages version records.
-func DeleteVersionsByIDs(ctx context.Context, ids []int64) error {
-	if len(ids) == 0 {
-		return nil
+// DeleteVersionsByRepoID returns the digests to remove from storage after the caller commits.
+func DeleteVersionsByRepoID(ctx context.Context, repoID int64, filter builder.Cond) ([]string, error) {
+	cond := builder.Eq{"repo_id": repoID}.And(filter)
+	var digests []string
+	if err := db.GetEngine(ctx).Table(new(Version)).Where(cond).Cols("tar_gz_sha256").Find(&digests); err != nil {
+		return nil, err
 	}
-	_, err := db.GetEngine(ctx).In("id", ids).Delete(new(Version))
-	return err
+	if len(digests) > 0 {
+		if _, err := db.GetEngine(ctx).Where(cond).Delete(new(Version)); err != nil {
+			return nil, err
+		}
+	}
+	return digests, nil
 }
 
 // UpdateVersionMetadata changes repository-managed version metadata.
@@ -261,7 +269,8 @@ func UpdateVersionMetadata(ctx context.Context, version *Version) error {
 	if version == nil || version.ID <= 0 || version.RepoID <= 0 {
 		return errors.New("Pages version ID and repository ID must be positive")
 	}
-	_, err := db.GetEngine(ctx).ID(version.ID).Cols("comment", "keep_forever").Update(version)
+	_, err := db.GetEngine(ctx).Where("id = ? AND repo_id = ?", version.ID, version.RepoID).
+		Cols("comment", "keep_forever").Update(version)
 	return err
 }
 

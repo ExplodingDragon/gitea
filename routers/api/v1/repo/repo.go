@@ -497,18 +497,7 @@ func Get(ctx *context.APIContext) {
 		return
 	}
 
-	repository := convert.ToRepo(ctx, ctx.Repo.Repository, ctx.Repo.Permission)
-	if ctx.Repo.Permission.CanRead(unit_model.TypeCode) || ctx.IsUserRepoAdmin() || ctx.IsUserSiteAdmin() {
-		currentVersion, hasCurrentVersion, err := getEnabledPagesCurrentVersion(ctx, ctx.Repo.Repository.ID)
-		if err != nil {
-			ctx.APIErrorInternal(fmt.Errorf("Get: load Pages current version: %w", err))
-			return
-		}
-		if hasCurrentVersion {
-			repository.PagesCurrentVersion = &currentVersion
-		}
-	}
-	ctx.JSON(http.StatusOK, repository)
+	respondRepository(ctx, ctx.Repo.Repository, ctx.Repo.Permission)
 }
 
 // GetByID returns a single Repository
@@ -548,15 +537,19 @@ func GetByID(ctx *context.APIContext) {
 		ctx.APIErrorNotFound()
 		return
 	}
+	respondRepository(ctx, repo, permission)
+}
+
+func respondRepository(ctx *context.APIContext, repo *repo_model.Repository, permission access_model.Permission) {
 	repository := convert.ToRepo(ctx, repo, permission)
+	if repository == nil {
+		ctx.APIErrorInternal(fmt.Errorf("respondRepository: failed to convert repository %d", repo.ID))
+		return
+	}
 	if permission.CanRead(unit_model.TypeCode) || permission.IsAdmin() || ctx.IsUserSiteAdmin() {
-		currentVersion, hasCurrentVersion, err := getEnabledPagesCurrentVersion(ctx, repo.ID)
-		if err != nil {
-			ctx.APIErrorInternal(fmt.Errorf("GetByID: load Pages current version: %w", err))
+		if err := loadPagesCurrentVersion(ctx, repository); err != nil {
+			ctx.APIErrorInternal(err)
 			return
-		}
-		if hasCurrentVersion {
-			repository.PagesCurrentVersion = &currentVersion
 		}
 	}
 	ctx.JSON(http.StatusOK, repository)
@@ -636,8 +629,7 @@ func updateBasicProperties(ctx *context.APIContext, opts api.EditRepoOption) err
 		newRepoName = *opts.Name
 	}
 	pathChanged := !strings.EqualFold(repo.LowerName, newRepoName)
-	// Check if repository name has been changed and not just a case change
-	if !strings.EqualFold(repo.LowerName, newRepoName) {
+	if pathChanged {
 		if err := repo_service.ChangeRepositoryName(ctx, ctx.Doer, repo, newRepoName); err != nil {
 			switch {
 			case repo_model.IsErrRepoAlreadyExist(err):
