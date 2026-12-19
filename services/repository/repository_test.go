@@ -100,7 +100,7 @@ func TestMakeRepoPrivateClearsWatches(t *testing.T) {
 			repo := unittest.AssertExistsAndLoadBean(t, &repo_model.Repository{ID: 1})
 			assert.False(t, repo.IsPrivate)
 
-			watchers, err := repo_model.GetRepoWatchers(t.Context(), repo.ID, db.ListOptions{Page: 1})
+			watchers, _, err := repo_model.GetRepoWatchers(t.Context(), repo.ID, nil, db.ListOptions{Page: 1})
 			require.NoError(t, err)
 			require.NotEmpty(t, watchers)
 
@@ -111,7 +111,7 @@ func TestMakeRepoPrivateClearsWatches(t *testing.T) {
 				require.NoError(t, UpdateRepository(t.Context(), repo, UpdateRepositoryOptions{VisibilityChanged: true}))
 			}
 
-			watchers, err = repo_model.GetRepoWatchers(t.Context(), repo.ID, db.ListOptions{Page: 1})
+			watchers, _, err = repo_model.GetRepoWatchers(t.Context(), repo.ID, nil, db.ListOptions{Page: 1})
 			assert.NoError(t, err)
 			assert.Empty(t, watchers)
 

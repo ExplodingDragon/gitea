@@ -17,7 +17,6 @@ import (
 	repo_model "gitea.dev/models/repo"
 	"gitea.dev/models/unit"
 	user_model "gitea.dev/models/user"
-	"gitea.dev/modules/cache"
 	"gitea.dev/modules/git"
 	"gitea.dev/modules/httpcache"
 	"gitea.dev/modules/httplib"
@@ -37,8 +36,6 @@ import (
 type APIContext struct {
 	*Base
 
-	Cache cache.StringCache
-
 	Doer        *user_model.User // current signed-in user
 	IsSigned    bool
 	IsBasicAuth bool
@@ -49,14 +46,14 @@ type APIContext struct {
 	Org     *APIOrganization
 	Package *Package
 
-	CodespacePublicReadRepoID int64 // this repository uses anonymous public-read permissions while retaining the authenticated actor
+	codespacePublicReadRepoID int64 // this repository uses anonymous public-read permissions while retaining the authenticated actor
 }
 
 // CodespaceTokenCanAccessRepo reports whether the Codespace Token is allowed to access the repository.
 // Codespace Tokens use their binding for authenticated repo operations, while public read
 // requests still follow Gitea's public visibility rules.
 func (ctx *APIContext) CodespaceTokenCanAccessRepo(repo *repo_model.Repository) bool {
-	if repo != nil && ctx.CodespacePublicReadRepoID == repo.ID {
+	if repo != nil && repo.ID > 0 && ctx.codespacePublicReadRepoID == repo.ID {
 		return true
 	}
 	if snapshot, ok := codespaceTokenSnapshotFromData(ctx.GetData()); ok {
@@ -65,28 +62,24 @@ func (ctx *APIContext) CodespaceTokenCanAccessRepo(repo *repo_model.Repository) 
 	return true
 }
 
-// CodespaceTokenRepoID returns the repository bound to the current Codespace Token.
-func (ctx *APIContext) CodespaceTokenRepoID() (int64, bool) {
-	snapshot, ok := codespaceTokenSnapshotFromData(ctx.GetData())
-	if !ok {
-		return 0, false
-	}
-	return snapshot.CodespaceTokenRepoID(), true
+// HasCodespaceToken reports whether the request authenticated with a Codespace token.
+func (ctx *APIContext) HasCodespaceToken() bool {
+	_, ok := codespaceTokenSnapshotFromData(ctx.GetData())
+	return ok
 }
 
-// CodespaceTokenAllowsRepository reports whether the current Codespace Token grants a repository unit permission.
+// CodespaceTokenAllowsRepository checks the grant for the current repository and unit.
 func (ctx *APIContext) CodespaceTokenAllowsRepository(unitType unit.Type, mode perm.AccessMode) bool {
-	if ctx.Repo != nil && ctx.Repo.Repository != nil && ctx.CodespacePublicReadRepoID == ctx.Repo.Repository.ID {
-		return mode <= perm.AccessModeRead
+	if ctx.Repo == nil || ctx.Repo.Repository == nil {
+		return !ctx.HasCodespaceToken()
 	}
-	snapshot, ok := codespaceTokenSnapshotFromData(ctx.GetData())
-	return !ok || ctx.Repo != nil && ctx.Repo.Repository != nil && snapshot.CodespaceTokenAllowsRepository(ctx.Repo.Repository.ID, unitType, mode)
+	return ctx.CodespaceTokenAllowsRepositoryID(ctx.Repo.Repository.ID, unitType, mode)
 }
 
 // CodespaceTokenAllowsRepositoryID reports whether the current Codespace Token grants a unit permission for a repository ID.
 func (ctx *APIContext) CodespaceTokenAllowsRepositoryID(repoID int64, unitType unit.Type, mode perm.AccessMode) bool {
-	if ctx.CodespacePublicReadRepoID == repoID {
-		return mode <= perm.AccessModeRead
+	if repoID > 0 && ctx.codespacePublicReadRepoID == repoID {
+		return mode == perm.AccessModeRead
 	}
 	snapshot, ok := codespaceTokenSnapshotFromData(ctx.GetData())
 	return !ok || snapshot.CodespaceTokenAllowsRepository(repoID, unitType, mode)
@@ -104,7 +97,7 @@ func (ctx *APIContext) UsePublicPermissionForCodespaceRead(repo *repo_model.Repo
 	if !isPublicRepository(ctx, repo) {
 		return false
 	}
-	ctx.CodespacePublicReadRepoID = repo.ID
+	ctx.codespacePublicReadRepoID = repo.ID
 	return true
 }
 
@@ -245,10 +238,9 @@ func APIContexter() func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			base := NewBaseContext(w, req)
 			ctx := &APIContext{
-				Base:  base,
-				Cache: cache.GetCache(),
-				Repo:  &Repository{},
-				Org:   &APIOrganization{},
+				Base: base,
+				Repo: &Repository{},
+				Org:  &APIOrganization{},
 			}
 			ctx.SetContextValue(apiContextKey, ctx)
 			httplib.MarkRequestSupportPublicURL(ctx)
@@ -270,7 +262,7 @@ func ReferencesGitRepo(allowEmpty ...bool) func(ctx *APIContext) {
 		// For API calls.
 		if ctx.Repo.GitRepo == nil {
 			var err error
-			ctx.Repo.GitRepo, err = git.RepositoryFromRequestContextOrOpen(ctx, ctx.Repo.Repository)
+			ctx.Repo.GitRepo, err = git.RepositoryFromRequestContext(ctx, ctx.Repo.Repository)
 			if err != nil {
 				ctx.APIErrorInternal(err)
 				return
